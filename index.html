@@ -11,30 +11,36 @@ p{color:var(--muted);text-align:center;max-width:36ch}
 </style></head>
 <body><p id="msg">Opening…</p>
 <script>
-// Unlock page: the site is encrypted in site.bin; the key is the part of the link after '#', which the browser
-// never sends to the server. Nothing secret is in this file.
+// Unlock page: the site is encrypted in site.bin (the pages and a list of pictures) and f/*.bin (one picture each,
+// each with its own IV); the key is the part of the link after '#', which the browser never sends to the server.
+// A page's pictures are fetched when it shows them, a full-size one only when its link is tapped. Nothing secret
+// is in this file.
 (async function () {
   var msg = document.getElementById("msg");
   function fail(t) { msg.textContent = t; }
   var k = location.hash.slice(1);
   if (!k) return fail("This page is private. Open it with your full link.");
-  var files, blobs = {}, current = "index.html";
+  var key, files, parts, blobs = {}, current = "index.html";
+  function unseal(buf) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12)); }
+  async function get(name, cache) { return new Uint8Array(await (await fetch(name, { cache: cache })).arrayBuffer()); }
   try {
     var raw = Uint8Array.from(atob(k.replace(/-/g, "+").replace(/_/g, "/")), function (c) { return c.charCodeAt(0); });
-    var key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-    var buf = new Uint8Array(await (await fetch("site.bin", { cache: "no-store" })).arrayBuffer());
-    var plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
+    key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+    var plain = await unseal(await get("site.bin", "no-store"));
     var text = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
-    files = JSON.parse(text).files;
+    var site = JSON.parse(text);
+    files = site.files; parts = site.parts || {};
   } catch (e) { return fail("This link can't open the page. It may be old: ask for the newest link."); }
 
   function bytes(p) { return Uint8Array.from(atob(files[p]), function (c) { return c.charCodeAt(0); }); }
   function resolve(from, href) { return new URL(href, "https://x/" + from).pathname.slice(1) || "index.html"; }
-  function blobFor(p) {
-    if (!blobs[p] && files[p]) {
+  function blobFor(p) {  // -> a promise of the picture's blob: URL; fetched and decrypted the first time it's asked for
+    if (!blobs[p]) {
       var ext = p.split(".").pop().toLowerCase();
       var type = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" }[ext] || "";
-      blobs[p] = URL.createObjectURL(new Blob([bytes(p)], { type: type }));
+      blobs[p] = get(parts[p], "default").then(unseal).then(function (b) {  // f/<iv>.bin names never repeat: cache is safe
+        return URL.createObjectURL(new Blob([b], { type: type }));
+      }, function (e) { delete blobs[p]; throw e; });
     }
     return blobs[p];
   }
@@ -44,13 +50,13 @@ p{color:var(--muted);text-align:center;max-width:36ch}
     current = p;
     var doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes(p)), "text/html");
     doc.querySelectorAll("img[src]").forEach(function (img) {
-      var u = blobFor(resolve(p, img.getAttribute("src"))); if (u) img.setAttribute("src", u);
-    });
-    doc.querySelectorAll("a[href]").forEach(function (a) {  // a link to a picture (a "Full size" link) opens it
-      var h = a.getAttribute("href"), t = /^(https?:|mailto:|tel:|blob:|#)/.test(h) ? "" : resolve(p, h);
-      if (t && !/\.html$/.test(t) && files[t]) a.setAttribute("href", blobFor(t));
+      var t = resolve(p, img.getAttribute("src"));
+      if (parts[t]) { img.removeAttribute("src"); img.setAttribute("data-locked", t); }
     });
     document.open(); document.write("<!doctype html>" + doc.documentElement.outerHTML); document.close();
+    document.querySelectorAll("img[data-locked]").forEach(function (img) {  // only this page's pictures
+      blobFor(img.getAttribute("data-locked")).then(function (u) { img.src = u; }, function () {});
+    });
     if (push) history.pushState({ p: p }, "", "?p=" + encodeURIComponent(p) + location.hash);
     document.addEventListener("click", function (e) {
       var a = e.target.closest && e.target.closest("a[href]");
@@ -58,7 +64,9 @@ p{color:var(--muted);text-align:center;max-width:36ch}
       var href = a.getAttribute("href");
       if (/^(https?:|mailto:|tel:|blob:|#)/.test(href)) return;
       e.preventDefault();
-      render(resolve(current, href), true);
+      var t = resolve(current, href);
+      if (parts[t]) return void blobFor(t).then(function (u) { location.href = u; }, function () {});  // "Full size"
+      render(t, true);
       window.scrollTo(0, 0);
     });
   }
