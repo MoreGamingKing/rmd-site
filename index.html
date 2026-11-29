@@ -92,7 +92,7 @@ p{color:var(--muted);text-align:center;max-width:36ch}
       window.scrollTo(0, 0);
     });
   }
-  function text(p) { return new TextDecoder().decode(bytes(p)); }
+  function fileText(p) { return new TextDecoder().decode(bytes(p)); }  // not "text": that name holds site.bin's JSON above
   function hex(b) { return Array.from(b, function (x) { return (x < 16 ? "0" : "") + x.toString(16); }).join(""); }
   function b64(b) { var s = ""; for (var i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return btoa(s); }
   function gh(path, opts) {
@@ -128,16 +128,16 @@ p{color:var(--muted);text-align:center;max-width:36ch}
     return out.filter(Boolean);
   }
   function startApp() {
-    var api = { data: JSON.parse(text("data.json")), canSave: !!inbox, save: save, pending: pending,
+    var api = { data: JSON.parse(fileText("data.json")), canSave: !!inbox, save: save, pending: pending,
                 img: function (p) { return parts[p] ? blobFor(p) : Promise.resolve(p); } };
     document.open();
     document.write("<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport " +
                    "content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=robots " +
-                   "content=noindex,nofollow><title>Roblox.md</title><style>" + text("app.css") + "</style></head>" +
+                   "content=noindex,nofollow><title>Roblox.md</title><style>" + fileText("app.css") + "</style></head>" +
                    "<body><div id=app></div></body></html>");
     document.close();
     window.RMD = api;  // after document.open, which may clear what the old page set
-    var s = document.createElement("script"); s.textContent = text("app.js"); document.body.appendChild(s);
+    var s = document.createElement("script"); s.textContent = fileText("app.js"); document.body.appendChild(s);
   }
   if (typeof files["app.js"] === "string" && typeof files["data.json"] === "string") return startApp();
   render(here(), false);
