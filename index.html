@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<title>Private</title>
+<style>
+:root{--bg:#fff;--fg:#0b0d12;--muted:#646b78}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0d12;--fg:#eef0f4;--muted:#9aa2b1;color-scheme:dark}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);
+font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;padding:0 16px}
+p{color:var(--muted);text-align:center;max-width:36ch}
+</style></head>
+<body><p id="msg">Opening…</p>
+<script>
+// Unlock page: the site is encrypted in site.bin; the key is the part of the link after '#', which the browser
+// never sends to the server. Nothing secret is in this file.
+(async function () {
+  var msg = document.getElementById("msg");
+  function fail(t) { msg.textContent = t; }
+  var k = location.hash.slice(1);
+  if (!k) return fail("This page is private. Open it with your full link.");
+  var files, blobs = {}, current = "index.html";
+  try {
+    var raw = Uint8Array.from(atob(k.replace(/-/g, "+").replace(/_/g, "/")), function (c) { return c.charCodeAt(0); });
+    var key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+    var buf = new Uint8Array(await (await fetch("site.bin", { cache: "no-store" })).arrayBuffer());
+    var plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
+    var text = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    files = JSON.parse(text).files;
+  } catch (e) { return fail("This link can't open the page. It may be old: ask for the newest link."); }
+
+  function bytes(p) { return Uint8Array.from(atob(files[p]), function (c) { return c.charCodeAt(0); }); }
+  function resolve(from, href) { return new URL(href, "https://x/" + from).pathname.slice(1) || "index.html"; }
+  function blobFor(p) {
+    if (!blobs[p] && files[p]) {
+      var ext = p.split(".").pop().toLowerCase();
+      var type = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" }[ext] || "";
+      blobs[p] = URL.createObjectURL(new Blob([bytes(p)], { type: type }));
+    }
+    return blobs[p];
+  }
+  function render(p, push) {
+    if (/\/$/.test(p) || !/\.html$/.test(p)) p = (p.replace(/\/$/, "") ? p.replace(/\/$/, "") + "/" : "") + "index.html";
+    if (!files[p]) p = "index.html";
+    current = p;
+    var doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes(p)), "text/html");
+    doc.querySelectorAll("img[src]").forEach(function (img) {
+      var u = blobFor(resolve(p, img.getAttribute("src"))); if (u) img.setAttribute("src", u);
+    });
+    document.open(); document.write("<!doctype html>" + doc.documentElement.outerHTML); document.close();
+    if (push) history.pushState({ p: p }, "", "?p=" + encodeURIComponent(p) + location.hash);
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest("a[href]");
+      if (!a) return;
+      var href = a.getAttribute("href");
+      if (/^(https?:|mailto:|tel:|#)/.test(href)) return;
+      e.preventDefault();
+      render(resolve(current, href), true);
+      window.scrollTo(0, 0);
+    });
+  }
+  window.addEventListener("popstate", function () {
+    render(new URLSearchParams(location.search).get("p") || "index.html", false);
+  });
+  render(new URLSearchParams(location.search).get("p") || "index.html", false);
+})();
+</script>
+</body></html>
