@@ -15,7 +15,8 @@ p{color:var(--muted);text-align:center;max-width:36ch}
 // each with its own IV); the key is the part of the link after '#', which the browser never sends to the server.
 // A page's pictures are fetched when it shows them, a full-size one only when its link is tapped. A "Full size"
 // link is ?p=<picture>#<key>, so a new tab (long-press, cmd/ctrl-click) opens the picture on its own: the key stays
-// after the '#', and only the picture's path is in the query. Nothing secret is in this file.
+// after the '#', and only the picture's path is in the query. document.open() erases the window's and the page's
+// listeners, so each render() adds the click and Back/Forward ones again. Nothing secret is in this file.
 (async function () {
   var msg = document.getElementById("msg");
   function fail(t) { msg.textContent = t; }
@@ -49,6 +50,7 @@ p{color:var(--muted);text-align:center;max-width:36ch}
     'initial-scale=1"><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d12}' +
     'img{max-width:100%;height:auto}</style><img alt="The picture at full size">';
   var OUT = /^(https?:|mailto:|tel:|blob:|#)/;
+  function here() { return new URLSearchParams(location.search).get("p") || "index.html"; }  // the address's page
   function render(p, push) {
     var picture = typeof parts[p] === "string";  // a "Full size" link opened in a new tab: that picture on its own
     if (!picture) {
@@ -71,6 +73,7 @@ p{color:var(--muted);text-align:center;max-width:36ch}
       blobFor(img.getAttribute("data-locked")).then(function (u) { img.src = u; }, function () {});
     });
     if (push) history.pushState({ p: p }, "", "?p=" + encodeURIComponent(p) + location.hash);
+    window.onpopstate = function () { render(here(), false); };  // Back, Forward: the address's page
     document.addEventListener("click", function (e) {
       var a = e.target.closest && e.target.closest("a[href]");
       if (!a) return;
@@ -83,10 +86,7 @@ p{color:var(--muted);text-align:center;max-width:36ch}
       window.scrollTo(0, 0);
     });
   }
-  window.addEventListener("popstate", function () {
-    render(new URLSearchParams(location.search).get("p") || "index.html", false);
-  });
-  render(new URLSearchParams(location.search).get("p") || "index.html", false);
+  render(here(), false);
 })();
 </script>
 </body></html>
